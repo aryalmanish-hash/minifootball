@@ -1,0 +1,275 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>2D Mini Football</title>
+    <style>
+        body {
+            margin: 0;
+            padding: 0;
+            background-color: #222;
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            height: 100vh;
+            overflow: hidden;
+        }
+
+        #scoreboard {
+            color: white;
+            font-size: 24px;
+            font-weight: bold;
+            margin-bottom: 15px;
+            display: flex;
+            gap: 30px;
+        }
+
+        .red-score { color: #ff4757; }
+        .blue-score { color: #1e90ff; }
+
+        canvas {
+            background-color: #2ed573;
+            border: 5px solid white;
+            box-shadow: 0 10px 20px rgba(0,0,0,0.3);
+            cursor: none; /* Hides cursor over the pitch for the mouse player */
+        }
+
+        #controls-hint {
+            color: #aaa;
+            margin-top: 15px;
+            font-size: 14px;
+            text-align: center;
+        }
+    </style>
+</head>
+<body>
+
+    <div id="scoreboard">
+        <span class="red-score">RED: <span id="redScore">0</span></span>
+        <span style="color: #ddd;">vs</span>
+        <span class="blue-score">BLUE: <span id="blueScore">0</span></span>
+    </div>
+
+    <canvas id="gameCanvas" width="800" height="500"></canvas>
+
+    <div id="controls-hint">
+        <strong>Red Team:</strong> W, A, S, D to Move | <strong>Blue Team:</strong> Move Mouse to Follow
+    </div>
+
+    <script>
+        const canvas = document.getElementById("gameCanvas");
+        const ctx = canvas.getContext("2d");
+
+        // Score Tracking
+        let scoreRed = 0;
+        let scoreBlue = 0;
+        const winningScore = 5;
+        let gameOver = false;
+
+        // Pitch configuration
+        const goalWidth = 100;
+        const goalHeight = 120;
+        const goalY = (canvas.height - goalHeight) / 2;
+
+        // Entities
+        const ball = { x: canvas.width / 2, y: canvas.height / 2, radius: 12, vx: 0, vy: 0, friction: 0.98 };
+        const playerRed = { x: 150, y: canvas.height / 2, radius: 20, speed: 5 };
+        const playerBlue = { x: 650, y: canvas.height / 2, radius: 20 };
+
+        // Keyboard controls for Player Red
+        const keys = {};
+        window.addEventListener("keydown", (e) => keys[e.key.toLowerCase()] = true);
+        window.addEventListener("keyup", (e) => keys[e.key.toLowerCase()] = false);
+
+        // Mouse controls for Player Blue
+        window.addEventListener("mousemove", (e) => {
+            const rect = canvas.getBoundingClientRect();
+            playerBlue.x = e.clientX - rect.left;
+            playerBlue.y = e.clientY - rect.top;
+            
+            // Keep blue player inside canvas bounds
+            if (playerBlue.x < playerBlue.radius) playerBlue.x = playerBlue.radius;
+            if (playerBlue.x > canvas.width - playerBlue.radius) playerBlue.x = canvas.width - playerBlue.radius;
+            if (playerBlue.y < playerBlue.radius) playerBlue.y = playerBlue.radius;
+            if (playerBlue.y > canvas.height - playerBlue.radius) playerBlue.y = canvas.height - playerBlue.radius;
+        });
+
+        function resetPitch() {
+            ball.x = canvas.width / 2;
+            ball.y = canvas.height / 2;
+            ball.vx = 0;
+            ball.vy = 0;
+
+            playerRed.x = 150;
+            playerRed.y = canvas.height / 2;
+        }
+
+        // Elastic collision physics between circles
+        function handleCollision(player, ballEntity) {
+            let dx = ballEntity.x - player.x;
+            let dy = ballEntity.y - player.y;
+            let distance = Math.sqrt(dx * dx + dy * dy);
+            let minDist = player.radius + ballEntity.radius;
+
+            if (distance < minDist) {
+                // Prevent overlapping by pushing ball away
+                let overlap = minDist - distance;
+                let nx = dx / distance;
+                let ny = dy / distance;
+
+                ballEntity.x += nx * overlap;
+                ballEntity.y += ny * overlap;
+
+                // Transfer instant momentum based on kick power
+                const kickPower = 1.4; 
+                ballEntity.vx = nx * (Math.abs(ballEntity.vx) + 4) * kickPower;
+                ballEntity.vy = ny * (Math.abs(ballEntity.vy) + 4) * kickPower;
+            }
+        }
+
+        function update() {
+            if (gameOver) return;
+
+            // Move Red Player (WASD)
+            if (keys['w'] && playerRed.y > playerRed.radius) playerRed.y -= playerRed.speed;
+            if (keys['s'] && playerRed.y < canvas.height - playerRed.radius) playerRed.y += playerRed.speed;
+            if (keys['a'] && playerRed.x > playerRed.radius) playerRed.x -= playerRed.speed;
+            if (keys['d'] && playerRed.x < canvas.width - playerRed.radius) playerRed.x += playerRed.speed;
+
+            // Update Ball Physics
+            ball.x += ball.vx;
+            ball.y += ball.vy;
+            ball.vx *= ball.friction;
+            ball.vy *= ball.friction;
+
+            // Ball & Player collisions
+            handleCollision(playerRed, ball);
+            handleCollision(playerBlue, ball);
+
+            // Ball boundaries & Goal scoring logic
+            // Top/Bottom walls
+            if (ball.y - ball.radius < 0) { ball.y = ball.radius; ball.vy *= -1; }
+            if (ball.y + ball.radius > canvas.height) { ball.y = canvas.height - ball.radius; ball.vy *= -1; }
+
+            // Left side (Red Goal zone)
+            if (ball.x - ball.radius < 0) {
+                if (ball.y > goalY && ball.y < goalY + goalHeight) {
+                    scoreBlue++;
+                    document.getElementById("blueScore").innerText = scoreBlue;
+                    checkWinner();
+                    resetPitch();
+                } else {
+                    ball.x = ball.radius;
+                    ball.vx *= -1;
+                }
+            }
+
+            // Right side (Blue Goal zone)
+            if (ball.x + ball.radius > canvas.width) {
+                if (ball.y > goalY && ball.y < goalY + goalHeight) {
+                    scoreRed++;
+                    document.getElementById("redScore").innerText = scoreRed;
+                    checkWinner();
+                    resetPitch();
+                } else {
+                    ball.x = canvas.width - ball.radius;
+                    ball.vx *= -1;
+                }
+            }
+        }
+
+        function checkWinner() {
+            if (scoreRed >= winningScore || scoreBlue >= winningScore) {
+                gameOver = true;
+            }
+        }
+
+        function drawPitchMarkings() {
+            ctx.strokeStyle = "rgba(255, 255, 255, 0.6)";
+            ctx.lineWidth = 4;
+
+            // Center line
+            ctx.beginPath();
+            ctx.moveTo(canvas.width / 2, 0);
+            ctx.lineTo(canvas.width / 2, canvas.height);
+            ctx.stroke();
+
+            // Center circle
+            ctx.beginPath();
+            ctx.arc(canvas.width / 2, canvas.height / 2, 70, 0, Math.PI * 2);
+            ctx.stroke();
+
+            // Left Goal Box
+            ctx.fillStyle = "#34e7e4";
+            ctx.fillRect(0, goalY, 15, goalHeight);
+            ctx.strokeRect(0, goalY, 15, goalHeight);
+
+            // Right Goal Box
+            ctx.fillStyle = "#34e7e4";
+            ctx.fillRect(canvas.width - 15, goalY, 15, goalHeight);
+            ctx.strokeRect(canvas.width - 15, goalY, 15, goalHeight);
+        }
+
+        function draw() {
+            // Clear canvas
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+            // Draw field environment
+            drawPitchMarkings();
+
+            // Draw Red Player
+            ctx.beginPath();
+            ctx.arc(playerRed.x, playerRed.y, playerRed.radius, 0, Math.PI * 2);
+            ctx.fillStyle = "#ff4757";
+            ctx.fill();
+            ctx.strokeStyle = "white";
+            ctx.lineWidth = 3;
+            ctx.stroke();
+
+            // Draw Blue Player
+            ctx.beginPath();
+            ctx.arc(playerBlue.x, playerBlue.y, playerBlue.radius, 0, Math.PI * 2);
+            ctx.fillStyle = "#1e90ff";
+            ctx.fill();
+            ctx.stroke();
+
+            // Draw Ball
+            ctx.beginPath();
+            ctx.arc(ball.x, ball.y, ball.radius, 0, Math.PI * 2);
+            ctx.fillStyle = "white";
+            ctx.fill();
+            ctx.strokeStyle = "#333";
+            ctx.lineWidth = 2;
+            ctx.stroke();
+
+            // Draw Game Over Screen
+            if (gameOver) {
+                ctx.fillStyle = "rgba(0, 0, 0, 0.75)";
+                ctx.fillRect(0, 0, canvas.width, canvas.height);
+                ctx.fillStyle = "white";
+                ctx.font = "40px sans-serif";
+                ctx.textAlign = "center";
+                
+                let winner = scoreRed >= winningScore ? "RED TEAM WINS!" : "BLUE TEAM WINS!";
+                ctx.fillText(winner, canvas.width / 2, canvas.height / 2 - 10);
+                
+                ctx.font = "20px sans-serif";
+                ctx.fillStyle = "#aaa";
+                ctx.fillText("Refresh the page to play again", canvas.width / 2, canvas.height / 2 + 30);
+            }
+        }
+
+        function loop() {
+            update();
+            draw();
+            requestAnimationFrame(loop);
+        }
+
+        // Start the game loop
+        loop();
+    </script>
+</body>
+</html>
